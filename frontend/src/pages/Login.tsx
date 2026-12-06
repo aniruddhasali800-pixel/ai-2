@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { SignIn, useUser, useSignIn } from '@clerk/clerk-react';
+import { SignIn, useUser, useAuth as useClerkAuth } from '@clerk/react';
+import { useSignIn } from '@clerk/react/legacy';
 import { Navigate, useNavigate } from 'react-router-dom';
 import {
   Flame,
@@ -37,6 +38,7 @@ export function LoginPage() {
   const { user, syncClerk } = useAuth();
   const { isLoaded: isUserLoaded, isSignedIn: isClerkSignedIn, user: clerkUser } = useUser();
   const { isLoaded: isSignInLoaded, signIn, setActive } = useSignIn();
+  const { getToken } = useClerkAuth();
   const navigate = useNavigate();
 
   const [staffDoor, setStaffDoor] = useState(false);
@@ -104,7 +106,9 @@ export function LoginPage() {
           clerkUser?.phoneNumbers?.[0]?.phoneNumber ||
           '';
 
-        const result = await syncClerk({
+        const token = await getToken();
+        if (!token) throw new Error('Clerk session expired. Please sign in again.');
+        const result = await syncClerk(token, {
           clerkUserId: clerkUser?.id ?? '',
           email: primaryEmail || undefined,
           name: fullName || undefined,
@@ -134,7 +138,7 @@ export function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [isUserLoaded, isClerkSignedIn, clerkUser, syncClerk, navigate]);
+  }, [isUserLoaded, isClerkSignedIn, clerkUser, syncClerk, navigate, getToken]);
 
   // If already authenticated in our system, navigate straight to their home dashboard
   if (user) return <Navigate to={homeFor(user.role)} replace />;
@@ -348,6 +352,8 @@ export function LoginPage() {
               <div className="flex justify-center">
                 <SignIn
                   routing="hash"
+                  forceRedirectUrl="/login"
+                  signUpForceRedirectUrl="/login"
                   appearance={{
                     elements: {
                       rootBox: 'w-full',
@@ -405,7 +411,7 @@ export function LoginPage() {
  * They receive a short-lived 6-digit OTP code in their email, without needing any password.
  */
 function EmailCodeForm({ onComplete }: { onComplete: (role?: Role) => void }) {
-  const { loginWithEmailCode } = useAuth();
+  const { isLoaded, signIn, setActive } = useSignIn();
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
@@ -422,17 +428,20 @@ function EmailCodeForm({ onComplete }: { onComplete: (role?: Role) => void }) {
     setBusy(true);
     setError(null);
     try {
-      const { data } = await http.post<{ ok: boolean; sent: boolean; demoCode?: string; name?: string; role?: string }>(
-        '/auth/email-otp/request',
-        { email: email.trim() },
-      );
+      if (!isLoaded || !signIn) throw new Error('Clerk is still loading');
+      const attempt = await signIn.create({ identifier: email.trim() });
+      const factor = attempt.supportedFirstFactors?.find((item) => item.strategy === 'email_code');
+      if (!factor || factor.strategy !== 'email_code') throw new Error('Email codes are not enabled for this account in Clerk');
+      await signIn.prepareFirstFactor({ strategy: 'email_code', emailAddressId: factor.emailAddressId });
       setSent(true);
-      if (data.demoCode) {
-        setHint(`Demo code: ${data.demoCode}`);
-        setCode(data.demoCode);
-      }
     } catch (err) {
-      setError(errMsg(err, 'No active staff account found with that email'));
+      const clerkError = err as { errors?: Array<{ code?: string; message?: string }> };
+      const first = clerkError.errors?.[0];
+      if (first?.code === 'form_identifier_not_found' || /couldn.t find your account/i.test(first?.message ?? (err instanceof Error ? err.message : ''))) {
+        setError('No Clerk account found for this email. If this is your first time, open the staff invitation in your email and finish signing up first. Ask your manager to resend it if needed.');
+      } else {
+        setError(first?.message || errMsg(err, 'Could not send a sign-in code. Please try again.'));
+      }
     } finally {
       setBusy(false);
     }
@@ -443,8 +452,10 @@ function EmailCodeForm({ onComplete }: { onComplete: (role?: Role) => void }) {
     setBusy(true);
     setError(null);
     try {
-      await loginWithEmailCode(email.trim(), code.trim());
-      onComplete();
+      if (!isLoaded || !signIn) throw new Error('Clerk is still loading');
+      const result = await signIn.attemptFirstFactor({ strategy: 'email_code', code: code.trim() });
+      if (result.status !== 'complete' || !result.createdSessionId) throw new Error('Further verification is required');
+      await setActive({ session: result.createdSessionId });
     } catch (err) {
       setError(errMsg(err, 'That code is incorrect or has expired'));
     } finally {

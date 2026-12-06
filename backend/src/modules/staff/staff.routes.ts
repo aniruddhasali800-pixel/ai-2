@@ -107,6 +107,7 @@ staffRouter.post(
     } = req.body;
     if (!email && !phone) throw ApiError.badRequest('Add an email or phone number for this staff member');
     assertCanGrant(req.auth!, role as Role);
+    if (permissions?.length && req.auth!.role !== 'OWNER') throw ApiError.forbidden('Only the owner can grant custom permissions');
 
     const cleanEmail = email?.trim().toLowerCase();
     let cleanPhone = phone?.trim();
@@ -118,7 +119,7 @@ staffRouter.post(
 
     // 1. Check Email uniqueness
     if (cleanEmail) {
-      const emailClash = await UserModel.findOne({ email: cleanEmail }).lean();
+      const emailClash = await UserModel.findOne({ email: cleanEmail, restaurantId: req.auth!.restaurantId }).lean();
       if (emailClash) {
         if (String(emailClash._id) === String(req.auth!.userId)) {
           throw ApiError.conflict(
@@ -195,8 +196,7 @@ staffRouter.post(
           }
           throw ApiError.conflict(`A staff member with phone '${cleanPhone}' already exists in your team (${phoneClash.name} - ${phoneClash.role}).`);
         } else {
-          // If phone was linked to an old/other test restaurant account, reassign it cleanly to this new staff member!
-          await UserModel.updateOne({ _id: phoneClash._id }, { $unset: { phone: 1, phoneDigits: 1 } });
+          throw ApiError.conflict('That phone number belongs to another account; use a separate number.');
         }
       }
     }
@@ -205,6 +205,7 @@ staffRouter.post(
     let clerkUserId: string | undefined = undefined;
     let invitationId: string | undefined = undefined;
     let invitationStatus: 'NONE' | 'PENDING' | 'ACCEPTED' = 'NONE';
+    let invitationMessage = 'No email address provided; no Clerk invitation was sent.';
 
     if (cleanEmail) {
       const clerkResult = await syncOrInviteClerkStaff({
@@ -213,6 +214,7 @@ staffRouter.post(
         role,
         restaurantId: String(req.auth!.restaurantId),
       });
+      invitationMessage = clerkResult.message;
       if (clerkResult.clerkUserId) {
         clerkUserId = clerkResult.clerkUserId;
         invitationStatus = 'ACCEPTED';
@@ -254,7 +256,7 @@ staffRouter.post(
       entityId: String(user._id),
       metadata: { name, role, email: cleanEmail, clerkUserId, invitationStatus },
     });
-    res.status(201).json(publicUser(user.toObject()));
+    res.status(201).json({ ...publicUser(user.toObject()), invitationMessage });
   }),
 );
 
@@ -306,9 +308,18 @@ staffRouter.patch(
       permissions,
     } = req.body;
     if (role) assertCanGrant(req.auth!, role as Role);
+    if (permissions !== undefined && req.auth!.role !== 'OWNER') throw ApiError.forbidden('Only the owner can grant custom permissions');
     if (name) user.name = name;
     if (role) user.role = role;
-    if (email !== undefined) user.email = email ? email.toLowerCase() : undefined;
+    if (email !== undefined) {
+      const nextEmail = email ? email.trim().toLowerCase() : undefined;
+      if (nextEmail !== user.email) {
+        user.clerkUserId = undefined;
+        user.refreshTokens = [];
+        user.invitationStatus = 'NONE';
+      }
+      user.email = nextEmail;
+    }
     if (phone !== undefined) user.phone = phone ?? undefined;
     if (status) user.status = status;
     if (employeeId !== undefined) user.employeeId = employeeId ?? undefined;
@@ -344,6 +355,9 @@ staffRouter.post(
     const user = await UserModel.findOne({ _id: req.params.id, restaurantId: req.auth!.restaurantId });
     if (!user) throw ApiError.notFound('Staff member not found');
     if (!user.email) throw ApiError.badRequest('Staff member does not have an email address');
+    if (user.role === 'OWNER' || (user.role === 'MANAGER' && req.auth!.role !== 'OWNER')) {
+      throw ApiError.forbidden('Only the owner can invite a manager');
+    }
 
     // 1. Resend Clerk invite
     const clerkResult = await syncOrInviteClerkStaff({
@@ -351,6 +365,7 @@ staffRouter.post(
       name: user.name,
       role: user.role,
       restaurantId: String(req.auth!.restaurantId),
+      resend: true,
     });
 
     if (clerkResult.clerkUserId && !user.clerkUserId) {
@@ -362,12 +377,9 @@ staffRouter.post(
     }
     await user.save();
 
-    // 2. Also send internal email OTP invite
-    await sendStaffInviteOtp(user.email, req.auth!.restaurantId);
-
     res.json({
       ok: true,
-      message: `Invitation and login code resent to ${user.email}`,
+      message: clerkResult.message,
       clerkStatus: clerkResult.status,
     });
   }),

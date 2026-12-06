@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useUser } from '@clerk/clerk-react';
+import { useUser, useAuth as useClerkAuth } from '@clerk/react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -22,6 +22,7 @@ import { errMsg, mediaUrl } from '../lib/api';
 export function RegisterPage() {
   const { user, registerRestaurant } = useAuth();
   const { isLoaded: isClerkLoaded, user: clerkUser } = useUser();
+  const { getToken } = useClerkAuth();
   const navigate = useNavigate();
 
   const [step, setStep] = useState<1 | 2>(1);
@@ -114,7 +115,9 @@ export function RegisterPage() {
     }
 
     try {
-      await registerRestaurant({
+      const token = await getToken();
+      if (!token) throw new Error('Clerk session expired. Please sign in again.');
+      await registerRestaurant(token, {
         restaurantName: form.restaurantName.trim(),
         clerkUserId: clerkId,
         name: form.name.trim() || clerkUser.fullName || 'Owner',

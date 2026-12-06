@@ -8,7 +8,6 @@ import {
   changePassword,
   getProfile,
   login,
-  loginWithClerk,
   checkUserExists,
   logout,
   refreshSession,
@@ -17,7 +16,7 @@ import {
   registerRestaurant,
 } from './auth.service';
 import { requestCode, verifyCode } from './otp.service';
-import { sendStaffLoginOtp, verifyStaffLoginOtp } from '../../services/emailOtp.service';
+import { verifiedClerkIdentity } from '../../services/clerkIdentity.service';
 
 export const authRouter = Router();
 
@@ -68,21 +67,6 @@ authRouter.post(
 );
 
 authRouter.post(
-  '/clerk',
-  loginLimiter,
-  validate({
-    body: z.object({
-      identifier: z.string().min(3, 'Enter your email or phone number'),
-      name: z.string().optional(),
-    }),
-  }),
-  asyncHandler(async (req, res) => {
-    const result = await loginWithClerk(req.body.identifier, req.body.name);
-    res.json(result);
-  }),
-);
-
-authRouter.post(
   '/clerk-sync',
   loginLimiter,
   validate({
@@ -94,7 +78,8 @@ authRouter.post(
     }),
   }),
   asyncHandler(async (req, res) => {
-    const result = await syncClerkSession(req.body);
+    const identity = await verifiedClerkIdentity(req.headers.authorization);
+    const result = await syncClerkSession(identity);
     res.json(result);
   }),
 );
@@ -123,7 +108,8 @@ authRouter.post(
     }),
   }),
   asyncHandler(async (req, res) => {
-    const result = await registerRestaurant(req.body);
+    const identity = await verifiedClerkIdentity(req.headers.authorization);
+    const result = await registerRestaurant({ ...req.body, ...identity });
     res.status(201).json(result);
   }),
 );
@@ -167,34 +153,6 @@ authRouter.post(
   }),
   asyncHandler(async (req, res) => {
     res.json(await verifyCode(req.body.phone, req.body.code));
-  }),
-);
-
-/**
- * Staff can sign in with their registered work email without needing a password.
- * A 6-digit authentication OTP code is delivered to their email address.
- */
-authRouter.post(
-  '/email-otp/request',
-  loginLimiter,
-  validate({ body: z.object({ email: z.string().email('Enter your registered email address') }) }),
-  asyncHandler(async (req, res) => {
-    const result = await sendStaffLoginOtp(req.body.email);
-    res.json(result);
-  }),
-);
-
-authRouter.post(
-  '/email-otp/verify',
-  loginLimiter,
-  validate({
-    body: z.object({
-      email: z.string().email(),
-      code: z.string().regex(/^\d{4,8}$/, 'Enter the digits from the code'),
-    }),
-  }),
-  asyncHandler(async (req, res) => {
-    res.json(await verifyStaffLoginOtp(req.body.email, req.body.code));
   }),
 );
 

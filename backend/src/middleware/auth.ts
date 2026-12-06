@@ -18,7 +18,7 @@ export function signAccessToken(payload: AccessPayload): string {
 }
 
 /**
- * Resolves auth for incoming requests using Bearer JWT tokens (internal or Clerk session tokens).
+ * Resolves auth for incoming requests using verified application Bearer tokens.
  */
 export async function requireAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
@@ -33,16 +33,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
       const payload = jwt.verify(token, env.ACCESS_TOKEN_SECRET) as AccessPayload;
       user = await UserModel.findById(payload.sub).select('name role status restaurantId permissions clerkUserId').lean();
     } catch {
-      // 2. Try verifying as Clerk session token
-      const decoded = jwt.decode(token) as any;
-      if (decoded && decoded.sub && typeof decoded.sub === 'string') {
-        const isExpired = decoded.exp && decoded.exp < Date.now() / 1000;
-        if (!isExpired) {
-          user = await UserModel.findOne({ clerkUserId: decoded.sub })
-            .select('name role status restaurantId permissions clerkUserId')
-            .lean();
-        }
-      }
+      // Clerk tokens are exchanged at /auth/clerk-sync.
     }
 
     if (!user) throw ApiError.unauthorized('Session expired or invalid, please sign in again');

@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import mongoose from 'mongoose';
 import { env } from './env';
 import { startStore } from '../store';
 
@@ -9,6 +10,13 @@ import { startStore } from '../store';
  * and answer with an empty restaurant.
  */
 export async function connectDb(): Promise<void> {
+  if (env.DATA_STORE === 'mongodb') {
+    if (!env.MONGODB_URI) throw new Error('MONGODB_URI is required when DATA_STORE is mongodb');
+    await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
+    await mongoose.connection.collection('archive_reports').createIndex({ path: 1 }, { unique: true });
+    console.log('[store] connected to MongoDB');
+    return;
+  }
   const dir = resolve(process.cwd(), env.ARCHIVE_DIR);
   const { files, documents } = await startStore(dir);
   if (documents) console.log(`[store] ${documents} records across ${files} files in ${dir}`);
@@ -16,5 +24,5 @@ export async function connectDb(): Promise<void> {
 }
 
 export async function disconnectDb(): Promise<void> {
-  // Writes are flushed as they happen, so there is no buffer to drain here.
+  if (env.DATA_STORE === 'mongodb') await mongoose.disconnect();
 }

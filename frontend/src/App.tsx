@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { AuthenticateWithRedirectCallback } from '@clerk/clerk-react';
+import { AuthenticateWithRedirectCallback } from '@clerk/react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { LoginPage } from './pages/Login';
 import { StaffLayout } from './layouts/StaffLayout';

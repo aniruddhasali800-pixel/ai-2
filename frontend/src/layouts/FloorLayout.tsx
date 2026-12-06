@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { CalendarCheck, ClipboardList, LogOut, PlusCircle, LayoutDashboard, Users } from 'lucide-react';
-import { useAuth, can } from '../store/auth';
+import { useAuth } from '../store/auth';
+import { homeFor } from '../pages/Login';
 import { NotificationBell } from '../components/NotificationBell';
 import { Brand } from './AppShell';
 
@@ -16,7 +17,7 @@ export function FloorLayout() {
 
   if (!ready) return null;
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  if (!can(user.role, 'tables:read')) return <Navigate to="/app" replace />;
+  if (!['OWNER', 'MANAGER', 'WAITER'].includes(user.role)) return <Navigate to={homeFor(user.role)} replace />;
 
   const tabs = [
     { to: '/floor', label: 'Floor', icon: Users, end: true },

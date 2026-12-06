@@ -18,6 +18,7 @@ import {
 import { AppShell, type NavItem } from './AppShell';
 import { useAuth } from '../store/auth';
 import { can } from '../store/auth';
+import { homeFor } from '../pages/Login';
 
 const NAV: (NavItem & { permission: string })[] = [
   { to: '/app', label: 'Dashboard', icon: <LayoutGrid size={17} />, permission: 'reports:read', end: true },
@@ -41,7 +42,7 @@ export function StaffLayout() {
 
   if (!ready) return null;
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  if (!can(user.role, 'orders:read')) return <Navigate to="/floor" replace />;
+  if (user.role !== 'OWNER' && user.role !== 'MANAGER') return <Navigate to={homeFor(user.role)} replace />;
 
   const nav = NAV.filter((n) => can(user.role, n.permission));
 

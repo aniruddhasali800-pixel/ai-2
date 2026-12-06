@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Inbox, ReceiptText, LayoutDashboard, LogOut } from 'lucide-react';
-import { useAuth, can } from '../store/auth';
+import { useAuth } from '../store/auth';
+import { homeFor } from '../pages/Login';
 import { NotificationBell } from '../components/NotificationBell';
 import { Brand } from './AppShell';
 import { useQuery } from '../lib/query';
@@ -19,7 +20,7 @@ export function PosLayout() {
 
   if (!ready) return null;
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  if (!can(user.role, 'billing:read')) return <Navigate to="/app" replace />;
+  if (!['OWNER', 'MANAGER', 'CASHIER'].includes(user.role)) return <Navigate to={homeFor(user.role)} replace />;
 
   const openRequests = requests?.data.filter((r) => r.status !== 'DONE').length ?? 0;
   const tabs = [

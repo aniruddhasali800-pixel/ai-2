@@ -10,6 +10,7 @@ import { downloadQr } from '../../lib/downloadQr';
 import { ImagePicker } from '../../components/ImagePicker';
 import { toast } from '../../store/toasts';
 import { OperationsAppModal, OPERATIONS_SYSTEMS } from '../../components/OperationsAppModal';
+import { encryptArchive } from '../../lib/encryptedArchive';
 
 export function SettingsPage() {
   const { user, restaurant, setRestaurant } = useAuth();
@@ -18,6 +19,7 @@ export function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const patchRef = useRef<Record<string, unknown>>({});
 
   useEffect(() => {
@@ -222,6 +224,15 @@ export function SettingsPage() {
         )}
       </div>
 
+      {isOwner && (
+        <Card title="Order and payment archive" subtitle="Save a password-protected copy to this device">
+          <div className="space-y-3 p-4 text-sm text-ink-700">
+            <p>Copies orders, bills and payments. The live records remain available and no data is deleted.</p>
+            <Button icon={<Download size={14} />} onClick={() => setArchiveOpen(true)}>Download encrypted archive</Button>
+          </div>
+        </Card>
+      )}
+
       <div className="sticky bottom-4 flex flex-wrap items-center gap-3 rounded-2xl bg-ink-900 px-4 py-3 text-white shadow-xl">
         <ShieldCheck size={16} className="text-leaf-400" />
         <p className="min-w-0 flex-1 text-[12.5px] text-ink-300">
@@ -243,7 +254,42 @@ export function SettingsPage() {
       </div>
 
       <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />
+      {archiveOpen && <ArchiveModal onClose={() => setArchiveOpen(false)} />}
     </div>
+  );
+}
+
+function ArchiveModal({ onClose }: { onClose: () => void }) {
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function download() {
+    if (password.length < 12) return toast('Use an archive password of at least 12 characters', 'error');
+    if (password !== confirmation) return toast('The archive passwords do not match', 'error');
+    setBusy(true);
+    try {
+      const { data } = await http.get('/reports/local-archive');
+      const blob = await encryptArchive(data, password);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `sizzle-orders-${new Date().toISOString().slice(0, 10)}.sizzle-archive`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast('Encrypted archive download started', 'success');
+      onClose();
+    } catch (error) {
+      toast(errMsg(error, 'Could not create the archive'), 'error');
+    } finally { setBusy(false); }
+  }
+  return (
+    <Modal open onClose={onClose} title="Download encrypted archive" width="max-w-md" footer={<div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} onClick={() => void download()}>Encrypt and download</Button></div>}>
+      <div className="space-y-4">
+        <p className="text-sm text-ink-700">Choose a password and keep it safe. A lost password cannot be recovered. This archive is a copy of orders, bills and payments, not a complete database backup.</p>
+        <Field label="Archive password"><Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" /></Field>
+        <Field label="Repeat password"><Input type="password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" /></Field>
+      </div>
+    </Modal>
   );
 }
 

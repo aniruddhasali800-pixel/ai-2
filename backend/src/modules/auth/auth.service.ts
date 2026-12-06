@@ -205,26 +205,6 @@ export async function login(identifier: string, password: string) {
   return { user: publicUser(user.toObject()), restaurant, ...tokens };
 }
 
-export async function loginWithClerk(identifier: string, name?: string) {
-  const key = identifier.trim().toLowerCase();
-  let user = await UserModel.findOne({
-    $or: [{ email: key }, { phone: identifier.trim() }],
-  });
-
-  if (!user) {
-    throw ApiError.unauthorized('No account found. Please create a restaurant first.');
-  }
-
-  if (user.status !== 'ACTIVE') throw ApiError.forbidden('This account has been suspended');
-
-  const restaurant = await RestaurantModel.findById(user.restaurantId).lean();
-  user.lastLoginAt = new Date();
-  await user.save();
-
-  const tokens = await issueTokens(user);
-  return { user: publicUser(user.toObject()), restaurant, ...tokens };
-}
-
 export async function syncClerkSession(input: {
   clerkUserId: string;
   email?: string;
@@ -233,17 +213,21 @@ export async function syncClerkSession(input: {
 }) {
   const { clerkUserId } = input;
   const email = input.email?.trim().toLowerCase();
-  const phone = input.phone?.trim();
-
-  // Find user by clerkUserId first, or fallback to matching verified email or phone
-  let user = await UserModel.findOne({
-    $or: [
-      { clerkUserId },
-      ...(email ? [{ email }] : []),
-      ...(phone ? [{ phone }] : []),
-    ],
-  });
-
+  // An identity already linked to this Clerk instance takes precedence over legacy email records.
+  const linked = await UserModel.find({ clerkUserId });
+  if (linked.length > 1) throw ApiError.forbidden('This identity matches multiple staff accounts; contact the owner');
+  let user = linked[0];
+  if (!user && email) {
+    const candidates = await UserModel.find({ email });
+    const unlinked = candidates.filter((candidate) => !candidate.clerkUserId);
+    if (unlinked.length > 1) {
+      const invited = unlinked.filter((candidate) => candidate.invitationStatus === 'PENDING' && candidate.invitationId);
+      if (invited.length !== 1) throw ApiError.forbidden('This email matches multiple staff accounts; contact the owner');
+      user = invited[0];
+    } else {
+      user = unlinked[0];
+    }
+  }
   if (!user) {
     return {
       isNewUser: true,
@@ -253,16 +237,20 @@ export async function syncClerkSession(input: {
     };
   }
 
-  // Link clerkUserId to existing user if not already linked
+  if (user.clerkUserId && user.clerkUserId !== clerkUserId) {
+    throw ApiError.forbidden('This staff account is linked to another identity');
+  }
+  // Only a verified Clerk email can link an existing staff account.
   if (!user.clerkUserId) {
     user.clerkUserId = clerkUserId;
   }
+  user.invitationStatus = 'ACCEPTED';
   if (input.name && (!user.name || user.name === 'Owner')) {
     user.name = input.name;
   }
 
-  if (user.status === 'SUSPENDED') {
-    throw ApiError.forbidden('This account has been suspended');
+  if (user.status !== 'ACTIVE') {
+    throw ApiError.forbidden('This account is inactive or suspended');
   }
 
   // Verify associated restaurant
@@ -308,13 +296,12 @@ export async function registerRestaurant(input: {
   const email = input.email?.trim().toLowerCase();
   const phone = input.phone?.trim();
 
-  // Idempotency: if user and restaurant already exist for this clerkUserId or email, return existing
-  let user = await UserModel.findOne({
-    $or: [
-      { clerkUserId },
-      ...(email ? [{ email }] : []),
-    ],
-  });
+  // A new restaurant gets its own owner record; never reuse an older email-linked identity.
+  let user = await UserModel.findOne({ clerkUserId });
+
+  if (user && (user.status !== 'ACTIVE' || (user.clerkUserId && user.clerkUserId !== clerkUserId))) {
+    throw ApiError.forbidden('This account cannot be linked');
+  }
 
   if (user && user.restaurantId) {
     const existingRestaurant = await RestaurantModel.findById(user.restaurantId).lean();

@@ -11,8 +11,7 @@ interface AuthState {
   refreshToken: string | null;
   ready: boolean;
   login: (identifier: string, password: string) => Promise<void>;
-  loginWithClerk: (identifier: string, name?: string) => Promise<void>;
-  syncClerk: (input: {
+  syncClerk: (token: string, input: {
     clerkUserId: string;
     email?: string;
     name?: string;
@@ -24,7 +23,7 @@ interface AuthState {
     accessToken?: string;
     refreshToken?: string;
   }>;
-  registerRestaurant: (input: {
+  registerRestaurant: (token: string, input: {
     restaurantName: string;
     clerkUserId: string;
     name?: string;
@@ -42,8 +41,6 @@ interface AuthState {
   }) => Promise<void>;
   /** The floor signs in with the phone they gave on the job form plus a code worth minutes. */
   loginWithCode: (phone: string, code: string) => Promise<void>;
-  /** Staff signs in with their registered email address using a one-time email OTP code. */
-  loginWithEmailCode: (email: string, code: string) => Promise<void>;
   register: (input: Record<string, unknown>) => Promise<void>;
   setTokens: (tokens: { accessToken: string; refreshToken: string }) => void;
   setRestaurant: (restaurant: Restaurant) => void;
@@ -88,20 +85,14 @@ export const useAuth = create<AuthState>()(
         live(get().accessToken);
       },
 
-      async loginWithClerk(identifier, name) {
-        const { data } = await http.post<AuthResult>('/auth/clerk', { identifier, name });
-        set(sessionOf(data));
-        live(get().accessToken);
-      },
-
-      async syncClerk(input) {
+      async syncClerk(token, input) {
         const { data } = await http.post<{
           isNewUser: boolean;
           user?: User;
           restaurant?: Restaurant;
           accessToken?: string;
           refreshToken?: string;
-        }>('/auth/clerk-sync', input);
+        }>('/auth/clerk-sync', input, { headers: { Authorization: `Bearer ${token}` } });
 
         if (!data.isNewUser && data.user && data.accessToken && data.refreshToken) {
           set(sessionOf(data as AuthResult));
@@ -110,20 +101,14 @@ export const useAuth = create<AuthState>()(
         return data;
       },
 
-      async registerRestaurant(input) {
-        const { data } = await http.post<AuthResult>('/auth/register-restaurant', input);
+      async registerRestaurant(token, input) {
+        const { data } = await http.post<AuthResult>('/auth/register-restaurant', input, { headers: { Authorization: `Bearer ${token}` } });
         set(sessionOf(data));
         live(get().accessToken);
       },
 
       async loginWithCode(phone, code) {
         const { data } = await http.post<AuthResult>('/auth/otp/verify', { phone, code });
-        set(sessionOf(data));
-        live(get().accessToken);
-      },
-
-      async loginWithEmailCode(email, code) {
-        const { data } = await http.post<AuthResult>('/auth/email-otp/verify', { email, code });
         set(sessionOf(data));
         live(get().accessToken);
       },

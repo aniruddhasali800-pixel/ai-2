@@ -1,4 +1,7 @@
 process.env.NODE_ENV = 'test';
+// Never let a developer's live .env direct the test suite at their MongoDB database.
+process.env.DATA_STORE = 'archive';
+process.env.MONGODB_URI = '';
 // The records are folders on this machine now, so the suite gets its own folder beside the real one.
 process.env.ARCHIVE_DIR = '.data/archive-test';
 process.env.ACCESS_TOKEN_SECRET = 'test-access-secret-0000000000';

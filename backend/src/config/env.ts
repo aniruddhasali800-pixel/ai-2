@@ -63,6 +63,8 @@ const schema = z.object({
   // The records live here as folders and JSON lines on this machine — see src/store/layout.ts.
   // A relative path is taken against the directory the server was started from.
   ARCHIVE_DIR: z.string().trim().default('.data/archive'),
+  DATA_STORE: z.enum(['archive', 'mongodb']).default('archive'),
+  MONGODB_URI: z.string().trim().default(''),
 
   ACCESS_TOKEN_SECRET: z.string().min(16).default('dev-access-secret-0000000000'),
   REFRESH_TOKEN_SECRET: z.string().min(16).default('dev-refresh-secret-0000000000'),

@@ -42,6 +42,23 @@ the seed is replacing.
 cp backend/.env.example backend/.env   # only needed the first time
 ```
 
+## MongoDB storage and migration
+
+The default `DATA_STORE=archive` keeps data on the local machine. To use MongoDB, set
+`DATA_STORE=mongodb` and `MONGODB_URI` in the backend's private environment. The service fails
+startup if MongoDB cannot be reached; it does not fall back to an empty archive. Generated daily
+reports are stored in MongoDB as well. Uploaded images still need persistent storage separately.
+
+To copy one restaurant from an archive, keep `DATA_STORE=archive`, set `MONGODB_URI` to the target,
+and stop all running writers before the actual copy. First run `npm run migrate:restaurant -- <restaurant-id>`
+to preview counts. After reviewing the target, run the same command with `--apply --offline-confirmed`.
+The migration refuses nonempty target collections and does not delete source data. Verify the copied
+records and keep a backup before changing `DATA_STORE` to `mongodb`. Do not use a production database
+for testing. A failed partial copy needs review before retrying.
+
+The Atlas network access list and a database user must allow the backend host to connect. A free
+Render filesystem is ephemeral, so archive mode alone is not suitable for persistent hosted data.
+
 ## Open it on a phone
 
 One port serves everything — staff and guests — over the local network. Vite binds every interface,

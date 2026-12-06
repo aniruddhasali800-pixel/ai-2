@@ -31,6 +31,6 @@ services:
         sync: false
       - key: REFRESH_TOKEN_SECRET
         sync: false
-      # No longer read by the API, which keeps its records in the archive folder.
+      # Configure a private database URL and DATA_STORE=mongodb after migration.
       - key: MONGODB_URI
         sync: false

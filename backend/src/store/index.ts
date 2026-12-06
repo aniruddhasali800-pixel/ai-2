@@ -5,6 +5,7 @@
 // restaurant does not strand yesterday's bills in a folder nothing points at any more.
 import { rm } from 'node:fs/promises';
 import mongoose from 'mongoose';
+import { env } from '../config/env';
 import type { Schema } from 'mongoose';
 import { Collection } from './collection';
 import { Descriptor } from './descriptor';
@@ -52,6 +53,7 @@ export function defineModel<T = Doc>(name: string, schema: Schema): FileModel<T>
   const layout = LAYOUT.find((entry) => entry.model === name);
   if (!layout) throw new Error(`[store] ${name} has no entry in src/store/layout.ts, so the store does not know where to keep it.`);
   const real = (mongoose.models[name] ?? mongoose.model(name, schema)) as mongoose.Model<unknown>;
+  if (env.DATA_STORE === 'mongodb') return real as unknown as FileModel<T>;
   const descriptor = new Descriptor(schema);
   const collection = new Collection(real, descriptor, layout, (doc) =>
     fileFor(layout, layout.scope === 'global' ? null : folderOf(doc.restaurantId), doc),
@@ -166,6 +168,7 @@ export function claimFolder(restaurantId: unknown, name: string): string {
 }
 
 export function folderForRestaurant(restaurantId: unknown): string | null {
+  if (env.DATA_STORE === 'mongodb') return String(restaurantId);
   return folders.get(String(restaurantId)) ?? null;
 }
 
@@ -184,16 +187,27 @@ export function root(): string {
  * atomic path the records use, so a report can never be half-written on a crash.
  */
 export async function writeArchiveFile(file: string, text: string): Promise<string> {
-  await writeText(file, text);
+  if (env.DATA_STORE === 'mongodb') {
+    await mongoose.connection.collection('archive_reports').updateOne({ path: file }, { $set: { path: file, text } }, { upsert: true });
+  } else await writeText(file, text);
   return file;
 }
 
 export async function readArchiveFile(file: string): Promise<string | null> {
+  if (env.DATA_STORE === 'mongodb') {
+    const report = await mongoose.connection.collection('archive_reports').findOne({ path: file });
+    return typeof report?.text === 'string' ? report.text : null;
+  }
   return readText(file);
 }
 
 /** The names already written in one folder, newest first, so a report list needs no database. */
 export async function listArchiveFiles(dir: string): Promise<string[]> {
+  if (env.DATA_STORE === 'mongodb') {
+    const prefix = `${dir}/`;
+    const reports = await mongoose.connection.collection('archive_reports').find({ path: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } }).toArray();
+    return reports.map((report) => String(report.path).slice(prefix.length)).filter((name) => !name.includes('/')).sort().reverse();
+  }
   return (await listFiles(dir)).sort().reverse();
 }
 
@@ -237,6 +251,11 @@ export async function clearArchive(): Promise<void> {
  * history of anyone else sharing the drive is untouched.
  */
 export async function clearCollections(): Promise<number> {
+  if (env.DATA_STORE === 'mongodb') {
+    let count = 0;
+    for (const model of Object.values(mongoose.models)) count += (await model.deleteMany({})).deletedCount;
+    return count;
+  }
   if (!loaded) throw new Error('[store] refusing to clear collections that were never opened');
   let cleared = 0;
   for (const collection of collections.values()) cleared += (await collection.deleteMany({})).deletedCount;

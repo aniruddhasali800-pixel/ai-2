@@ -48,7 +48,7 @@ export function initSocket(server: HttpServer): Server {
     if (auth) {
       socket.join(roomNames.restaurant(auth.rid));
       socket.join(roomNames.user(auth.sub));
-      if (auth.role === 'KITCHEN') socket.join(roomNames.kitchen(auth.rid));
+      if (auth.role === 'KITCHEN' || auth.role === 'COOK') socket.join(roomNames.kitchen(auth.rid));
       if (auth.role === 'CASHIER') socket.join(roomNames.cashier(auth.rid));
       if (auth.role === 'WAITER') socket.join(roomNames.waiter(auth.sub));
       socket.emit('connection:ready', { userId: auth.sub, role: auth.role, at: new Date().toISOString() });

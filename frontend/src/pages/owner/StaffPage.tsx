@@ -223,7 +223,7 @@ export function StaffPage() {
                     <Pill className="bg-amber-50 text-amber-800 ring-amber-200">
                       Invite Pending
                     </Pill>
-                    {writable && (
+                    {writable && u.role !== 'OWNER' && (user?.role === 'OWNER' || u.role !== 'MANAGER') && (
                       <button
                         type="button"
                         onClick={() => void resendInvite(u)}
@@ -238,6 +238,11 @@ export function StaffPage() {
                     {u.status}
                   </Pill>
                 ) : null}
+                {writable && u.email && u.invitationStatus === 'NONE' && u.role !== 'OWNER' && (user?.role === 'OWNER' || u.role !== 'MANAGER') && (
+                  <button type="button" onClick={() => void resendInvite(u)} className="text-[11px] font-semibold text-ember-600 hover:text-ember-700 underline">
+                    Send invite
+                  </button>
+                )}
                 {writable && u.role !== 'OWNER' && (
                   <div className="flex shrink-0 gap-1">
                     <Button size="sm" variant="ghost" onClick={() => setEditing(u)}>
@@ -302,43 +307,7 @@ function StaffModal({ user, onClose }: { user?: User; onClose: () => void }) {
     assignedTables: user?.assignedTables ? user.assignedTables.join(', ') : '',
   });
 
-  const [verifyingOtp, setVerifyingOtp] = useState(false);
-  const [otpCode, setOtpCode] = useState('');
-  const [otpHint, setOtpHint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  async function requestEmailOtp() {
-    if (form.name.trim().length < 2) {
-      toast('Add a full name', 'error');
-      return;
-    }
-    if (!form.email.trim()) {
-      toast('Add an email address to send verification OTP', 'error');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      toast('Enter a valid email address with domain (e.g. staff@gmail.com)', 'error');
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const { data } = await http.post<{ ok: boolean; sent: boolean; demoCode?: string }>(
-        '/staff/send-verification',
-        { email: form.email.trim() },
-      );
-      setVerifyingOtp(true);
-      if (data.demoCode) {
-        setOtpHint(`Demo OTP: ${data.demoCode}`);
-        setOtpCode(data.demoCode);
-      }
-      toast(`Verification code sent to ${form.email.trim()}`, 'info');
-    } catch (e) {
-      toast(errMsg(e, 'Could not send verification OTP'), 'error');
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function save() {
     if (form.name.trim().length < 2) {
@@ -351,18 +320,6 @@ function StaffModal({ user, onClose }: { user?: User; onClose: () => void }) {
     }
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       toast('Enter a valid email address with domain (e.g. staff@gmail.com)', 'error');
-      return;
-    }
-
-    // If adding a new staff member with an email and hasn't verified OTP yet, initiate verification
-    if (!isEdit && form.email.trim() && !verifyingOtp) {
-      await requestEmailOtp();
-      return;
-    }
-
-    // If verifying OTP, require the code
-    if (!isEdit && verifyingOtp && otpCode.trim().length < 4) {
-      toast('Enter the 6-digit verification code sent to their email', 'error');
       return;
     }
 
@@ -407,12 +364,11 @@ function StaffModal({ user, onClose }: { user?: User; onClose: () => void }) {
         });
         toast('Staff member updated', 'success');
       } else {
-        await http.post('/staff', {
+        const { data } = await http.post<{ invitationMessage?: string }>('/staff', {
           name: form.name.trim(),
           role: form.role,
           email: form.email.trim() || undefined,
           phone: sanitizedPhone,
-          verificationCode: verifyingOtp ? otpCode.trim() : undefined,
           password: form.password || undefined,
           status: form.status,
           employeeId: form.employeeId.trim() || undefined,
@@ -424,10 +380,7 @@ function StaffModal({ user, onClose }: { user?: User; onClose: () => void }) {
           workArea: form.workArea.trim() || undefined,
           assignedTables,
         });
-        toast(
-          `Staff member ${form.name} verified & added! An invite has been sent to ${form.email || form.phone}.`,
-          'success',
-        );
+        toast(`Staff member ${form.name} added. ${data.invitationMessage || ''}`, 'info');
       }
       invalidate('staff');
       onClose();
@@ -460,12 +413,7 @@ function StaffModal({ user, onClose }: { user?: User; onClose: () => void }) {
     <Modal
       open
       onClose={onClose}
-      title={isEdit ? `Edit ${user!.name}` : verifyingOtp ? 'Verify Staff Email' : 'Add a team member'}
-      subtitle={
-        verifyingOtp
-          ? `Enter the 6-digit OTP code sent to ${form.email}`
-          : undefined
-      }
+      title={isEdit ? `Edit ${user!.name}` : 'Add a team member'}
       width="max-w-md"
       footer={
         <div className="flex w-full items-center justify-between">
@@ -479,60 +427,18 @@ function StaffModal({ user, onClose }: { user?: User; onClose: () => void }) {
             >
               Deactivate
             </Button>
-          ) : verifyingOtp ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setVerifyingOtp(false)}
-            >
-              &larr; Back to details
-            </Button>
           ) : <span />}
           <div className="flex items-center gap-2">
             <Button variant="ghost" onClick={onClose}>
               Cancel
             </Button>
             <Button variant="primary" loading={busy} onClick={save}>
-              {verifyingOtp ? 'Verify & Add Staff' : !isEdit && form.email.trim() ? 'Verify & Save' : 'Save'}
+              Save
             </Button>
           </div>
         </div>
       }
     >
-      {verifyingOtp ? (
-        <div className="space-y-4">
-          <div className="rounded-xl border border-ember-200 bg-ember-50/60 p-3.5 text-xs text-ink-700">
-            <p className="font-semibold text-ink-900">
-              Authentication OTP sent to: <span className="text-ember-600 font-mono">{form.email}</span>
-            </p>
-            <p className="mt-1 text-[11.5px] text-ink-500">
-              Enter the 6-digit code below to confirm this email. Once verified, this staff member can log in anytime without a password.
-            </p>
-          </div>
-
-          <Field
-            label="6-Digit Verification Code"
-            hint={otpHint ?? 'Check their inbox for the code.'}
-          >
-            <Input
-              value={otpCode}
-              onChange={(e) => setOtpCode(e.target.value)}
-              placeholder="123456"
-              inputMode="numeric"
-              maxLength={6}
-              autoFocus
-            />
-          </Field>
-
-          <button
-            type="button"
-            onClick={requestEmailOtp}
-            className="text-xs font-semibold text-ember-600 hover:text-ember-700"
-          >
-            Resend OTP code
-          </button>
-        </div>
-      ) : (
         <div className="grid gap-3.5 sm:grid-cols-2">
           <Field label="Full name" required className="sm:col-span-2">
             <Input
@@ -553,7 +459,7 @@ function StaffModal({ user, onClose }: { user?: User; onClose: () => void }) {
               ))}
             </Select>
           </Field>
-          <Field label="Staff Email" hint="Staff receives verification OTP and signs in passwordlessly.">
+          <Field label="Staff Email" hint="Clerk sends an invitation so the staff member can verify their email.">
             <Input
               value={form.email}
               onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
@@ -656,7 +562,6 @@ function StaffModal({ user, onClose }: { user?: User; onClose: () => void }) {
             </Field>
           )}
         </div>
-      )}
     </Modal>
   );
 }

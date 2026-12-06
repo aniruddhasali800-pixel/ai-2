@@ -1,7 +1,13 @@
 node_modules/
 dist/
 .env
+.env.*
+!.env.example
 .data/
+/output/
+/tmp/
+/tools/sizzle-archive/bin/
+/tools/sizzle-archive/obj/
 # Only the write-target for uploaded images — the uploads module under src/ is code.
 /backend/uploads/
 *.log

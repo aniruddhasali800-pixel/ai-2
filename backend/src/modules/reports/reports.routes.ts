@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { validate } from '../../middleware/validate';
 import { requireAuth } from '../../middleware/auth';
-import { requirePermission } from '../../middleware/rbac';
+import { requirePermission, requireRole } from '../../middleware/rbac';
+import { OrderModel, BillModel, PaymentModel } from '../../models';
 import {
   buildDayClose,
   dayCloseCsv,
@@ -26,6 +27,22 @@ import { queryOf } from '../../utils/query';
 export const reportsRouter = Router();
 
 reportsRouter.use(requireAuth);
+
+// Owner-only copy for local archiving. It never removes or modifies the live records.
+reportsRouter.get('/local-archive', requireRole('OWNER'), asyncHandler(async (req, res) => {
+  const restaurantId = req.auth!.restaurantId;
+  const limit = 10000;
+  const [orders, bills, payments] = await Promise.all([
+    OrderModel.find({ restaurantId }).select('-trackingToken -integrationMeta').limit(limit + 1).lean(),
+    BillModel.find({ restaurantId }).select('-publicToken').limit(limit + 1).lean(),
+    PaymentModel.find({ restaurantId }).select('-checkoutUrl -meta').limit(limit + 1).lean(),
+  ]);
+  if ([orders, bills, payments].some((records) => records.length > limit)) {
+    return res.status(413).json({ message: 'Too many records for a single download. Contact support for a full backup.' });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ format: 'sizzle-order-archive-v1', restaurantId, createdAt: new Date().toISOString(), orders, bills, payments });
+}));
 
 const rangeQuery = z.object({
   from: z.string().optional(),
