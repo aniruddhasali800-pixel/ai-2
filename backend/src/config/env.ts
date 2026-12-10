@@ -20,7 +20,11 @@ const localDev = 'http://localhost:5173';
  * with it. The old Vercel address stays second: stickers already printed and shortcuts
  * already saved point at it, and a deployed client must keep opening.
  */
-const demoClients = ['https://smart.restaurant.aniruddhasali.in', 'https://ai-ecru-kappa-14.vercel.app'];
+const demoClients = [
+  'https://restaurant.aniruddhasali.in',
+  'https://smart.restaurant.aniruddhasali.in',
+  'https://ai-ecru-kappa-14.vercel.app',
+];
 
 /**
  * Links a person opens — the table sticker, the guest's bill, the pay page, the booking
