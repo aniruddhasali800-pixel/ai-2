@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Sizzle — multi-tenant restaurant operations API (Express + TypeScript + MongoDB + Socket.IO)",
+  "description": "Sizzle â€” multi-tenant restaurant operations API (Express + TypeScript + MongoDB + Socket.IO)",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsup src/server.ts --format esm --target node20 --out-dir dist --clean --external mongodb-memory-server && node scripts/build-client.mjs",
@@ -11,9 +11,15 @@
     "seed": "tsx src/seed.ts",
     "seed:fresh": "tsx src/seed.ts --fresh",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "archive:backup": "tsx src/scripts/archive.ts backup",
+    "archive:verify": "tsx src/scripts/archive.ts verify",
+    "archive:restore": "tsx src/scripts/archive.ts restore",
+    "migrate:restaurant": "tsx src/scripts/migrateRestaurant.ts"
   },
   "dependencies": {
+    "@clerk/backend": "^3.26.6",
+    "@types/nodemailer": "^8.0.2",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -25,9 +31,10 @@
     "mongoose": "^8.9.5",
     "morgan": "^1.10.0",
     "multer": "^2.0.1",
+    "nodemailer": "^10.3.1",
     "qrcode": "^1.5.4",
     "socket.io": "^4.8.1",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

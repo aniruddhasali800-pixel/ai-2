@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@clerk/react": "^6.20.1",
     "axios": "^1.20.0",
     "jsqr": "^1.4.0",
     "lucide-react": "^1.48.0",
@@ -28,5 +29,8 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "vite": "^8.3.1"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
   }
 }

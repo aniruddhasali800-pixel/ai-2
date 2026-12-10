@@ -4,32 +4,43 @@ import { asyncHandler } from '../../utils/asyncHandler';
 import { validate } from '../../middleware/validate';
 import { requireAuth } from '../../middleware/auth';
 import { loginLimiter } from '../../middleware/rateLimit';
-import { changePassword, getProfile, login, logout, refreshSession, registerOwner } from './auth.service';
+import {
+  changePassword,
+  getProfile,
+  login,
+  checkUserExists,
+  logout,
+  refreshSession,
+  registerOwner,
+  syncClerkSession,
+  registerRestaurant,
+} from './auth.service';
 import { requestCode, verifyCode } from './otp.service';
+import { verifiedClerkIdentity } from '../../services/clerkIdentity.service';
 
 export const authRouter = Router();
 
-const passwordSchema = z.string().min(6, 'Use at least 6 characters').max(72);
+const passwordSchema = z.string().min(8, 'Use at least 8 characters').max(72);
 
 authRouter.post(
   '/register',
   loginLimiter,
   validate({
     body: z.object({
-      restaurantName: z.string().trim().min(2, 'Restaurant name must be at least 2 characters').max(80),
-      name: z.string().trim().max(80).optional().or(z.literal('')),
-      email: z.string().trim().email('Please enter a valid email address').optional().or(z.literal('')),
-      phone: z.string().trim().max(20).optional().or(z.literal('')),
+      restaurantName: z.string().min(2).max(80),
+      name: z.string().min(2).max(80),
+      email: z.string().email().optional(),
+      phone: z.string().min(8).max(15).optional(),
       password: passwordSchema,
-      cuisine: z.string().trim().max(60).optional().or(z.literal('')),
-      logoUrl: z.string().trim().max(500).optional().or(z.literal('')),
-      tagline: z.string().trim().max(160).optional().or(z.literal('')),
+      cuisine: z.string().max(60).optional(),
+      logoUrl: z.string().max(500).optional(),
+      tagline: z.string().max(160).optional(),
       address: z
         .object({
-          line1: z.string().trim().max(120).optional().or(z.literal('')),
-          city: z.string().trim().max(60).optional().or(z.literal('')),
-          state: z.string().trim().max(60).optional().or(z.literal('')),
-          pincode: z.string().trim().max(10).optional().or(z.literal('')),
+          line1: z.string().max(120).optional(),
+          city: z.string().max(60).optional(),
+          state: z.string().max(60).optional(),
+          pincode: z.string().max(10).optional(),
         })
         .optional(),
     }),
@@ -52,6 +63,67 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const result = await login(req.body.identifier, req.body.password);
     res.json(result);
+  }),
+);
+
+authRouter.post(
+  '/clerk-sync',
+  loginLimiter,
+  validate({
+    body: z.object({
+      clerkUserId: z.string().min(1, 'Clerk user ID is required'),
+      email: z.string().email().optional(),
+      name: z.string().optional(),
+      phone: z.string().optional(),
+    }),
+  }),
+  asyncHandler(async (req, res) => {
+    const identity = await verifiedClerkIdentity(req.headers.authorization);
+    const result = await syncClerkSession(identity);
+    res.json(result);
+  }),
+);
+
+authRouter.post(
+  '/register-restaurant',
+  loginLimiter,
+  validate({
+    body: z.object({
+      restaurantName: z.string().min(2).max(80),
+      clerkUserId: z.string().min(1, 'Clerk user ID is required'),
+      name: z.string().min(2).max(80).optional(),
+      email: z.string().email().optional(),
+      phone: z.string().min(8).max(15).optional(),
+      cuisine: z.string().max(60).optional(),
+      logoUrl: z.string().max(500).optional(),
+      tagline: z.string().max(160).optional(),
+      address: z
+        .object({
+          line1: z.string().max(120).optional(),
+          city: z.string().max(60).optional(),
+          state: z.string().max(60).optional(),
+          pincode: z.string().max(10).optional(),
+        })
+        .optional(),
+    }),
+  }),
+  asyncHandler(async (req, res) => {
+    const identity = await verifiedClerkIdentity(req.headers.authorization);
+    const result = await registerRestaurant({ ...req.body, ...identity });
+    res.status(201).json(result);
+  }),
+);
+
+authRouter.post(
+  '/check-user',
+  validate({
+    body: z.object({
+      identifier: z.string().min(3),
+    }),
+  }),
+  asyncHandler(async (req, res) => {
+    const exists = await checkUserExists(req.body.identifier);
+    res.json({ exists });
   }),
 );
 

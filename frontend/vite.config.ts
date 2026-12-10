@@ -7,6 +7,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
   server: {
     // Bound to every interface so a phone on the same Wi-Fi can open the guest
     // screens and scan the table codes. The /api proxy keeps the backend local.
