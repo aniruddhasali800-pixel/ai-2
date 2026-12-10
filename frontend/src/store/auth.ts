@@ -11,6 +11,34 @@ interface AuthState {
   refreshToken: string | null;
   ready: boolean;
   login: (identifier: string, password: string) => Promise<void>;
+  syncClerk: (token: string, input: {
+    clerkUserId: string;
+    email?: string;
+    name?: string;
+    phone?: string;
+  }) => Promise<{
+    isNewUser: boolean;
+    user?: User;
+    restaurant?: Restaurant;
+    accessToken?: string;
+    refreshToken?: string;
+  }>;
+  registerRestaurant: (token: string, input: {
+    restaurantName: string;
+    clerkUserId: string;
+    name?: string;
+    email?: string;
+    phone?: string;
+    cuisine?: string;
+    logoUrl?: string;
+    tagline?: string;
+    address?: {
+      line1?: string;
+      city?: string;
+      state?: string;
+      pincode?: string;
+    };
+  }) => Promise<void>;
   /** The floor signs in with the phone they gave on the job form plus a code worth minutes. */
   loginWithCode: (phone: string, code: string) => Promise<void>;
   register: (input: Record<string, unknown>) => Promise<void>;
@@ -20,7 +48,7 @@ interface AuthState {
   bootstrap: () => Promise<void>;
 }
 
-/** Any sign-in — password, code or a fresh restaurant — hands back the same shape. */
+/** Any sign-in — password, code, Clerk or a fresh restaurant — hands back the same shape. */
 function sessionOf(data: AuthResult) {
   return {
     user: data.user,
@@ -57,6 +85,28 @@ export const useAuth = create<AuthState>()(
         live(get().accessToken);
       },
 
+      async syncClerk(token, input) {
+        const { data } = await http.post<{
+          isNewUser: boolean;
+          user?: User;
+          restaurant?: Restaurant;
+          accessToken?: string;
+          refreshToken?: string;
+        }>('/auth/clerk-sync', input, { headers: { Authorization: `Bearer ${token}` } });
+
+        if (!data.isNewUser && data.user && data.accessToken && data.refreshToken) {
+          set(sessionOf(data as AuthResult));
+          live(get().accessToken);
+        }
+        return data;
+      },
+
+      async registerRestaurant(token, input) {
+        const { data } = await http.post<AuthResult>('/auth/register-restaurant', input, { headers: { Authorization: `Bearer ${token}` } });
+        set(sessionOf(data));
+        live(get().accessToken);
+      },
+
       async loginWithCode(phone, code) {
         const { data } = await http.post<AuthResult>('/auth/otp/verify', { phone, code });
         set(sessionOf(data));
@@ -86,6 +136,13 @@ export const useAuth = create<AuthState>()(
         // The socket is a member of rooms keyed to this identity; leaving them stops the next
         // person on this device being told about the previous one's tables.
         disconnectRealtime();
+        try {
+          if (typeof window !== 'undefined' && (window as any).Clerk) {
+            void (window as any).Clerk.signOut().catch(() => undefined);
+          }
+        } catch {
+          // ignore
+        }
         set({ user: null, restaurant: null, accessToken: null, refreshToken: null, ready: true });
       },
 
@@ -133,6 +190,7 @@ export const PERMISSIONS: Record<string, string[]> = {
     'payments:read', 'payments:write', 'tables:read', 'bookings:read', 'requests:read', 'requests:write',
   ],
   KITCHEN: ['menu:read', 'orders:read', 'kitchen:operate'],
+  COOK: ['menu:read', 'orders:read', 'kitchen:operate'],
   WAITER: [
     'menu:read', 'orders:read', 'orders:write', 'orders:status', 'tables:read', 'tables:write',
     'bookings:read', 'bookings:write', 'requests:read', 'requests:write',

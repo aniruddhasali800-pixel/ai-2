@@ -37,7 +37,19 @@ export function publicUser(user: Record<string, any>) {
     name: user.name,
     email: user.email ?? null,
     phone: user.phone ?? null,
+    clerkUserId: user.clerkUserId ?? null,
     status: user.status,
+    employeeId: user.employeeId ?? null,
+    department: user.department ?? null,
+    dateOfJoining: user.dateOfJoining ?? null,
+    workingDays: user.workingDays ?? [],
+    workingHours: user.workingHours ?? null,
+    shift: user.shift ?? null,
+    invitationStatus: user.invitationStatus ?? 'NONE',
+    invitationId: user.invitationId ?? null,
+    workArea: user.workArea ?? null,
+    assignedTables: user.assignedTables ?? [],
+    permissions: user.permissions ?? [],
     lastLoginAt: user.lastLoginAt ?? null,
     createdAt: user.createdAt,
   };
@@ -71,7 +83,7 @@ async function mintRefresh(userId: string) {
 
 export async function registerOwner(input: {
   restaurantName: string;
-  name?: string;
+  name: string;
   email?: string;
   phone?: string;
   password: string;
@@ -85,35 +97,26 @@ export async function registerOwner(input: {
     pincode?: string;
   };
 }) {
-  const cleanEmail = input.email?.trim().toLowerCase();
-  const cleanPhone = input.phone?.trim();
-
-  if (!cleanEmail && !cleanPhone) {
-    throw ApiError.badRequest('Please enter an email address or a phone number to sign in with.');
+  if (!input.email && !input.phone) {
+    throw ApiError.badRequest('Provide an email or a phone number to sign in with');
   }
-
   const clash = await UserModel.findOne({
-    $or: [
-      ...(cleanEmail ? [{ email: cleanEmail }] : []),
-      ...(cleanPhone ? [{ phone: cleanPhone }] : []),
-    ],
-  }).lean();
-  if (clash) throw ApiError.conflict('An account with this email or phone already exists. Please sign in with your password.');
+    $or: [...(input.email ? [{ email: input.email.toLowerCase() }] : []), ...(input.phone ? [{ phone: input.phone }] : [])],
+  });
 
   let slug = slugify(input.restaurantName);
   if (await RestaurantModel.exists({ slug })) slug = `${slug}-${randomToken(3).toLowerCase()}`;
 
   const restaurantId = new Types.ObjectId();
-  const ownerId = new Types.ObjectId();
-  const ownerName = input.name?.trim() || (cleanEmail ? cleanEmail.split('@')[0] : '') || `${input.restaurantName.trim()} Owner`;
+  const ownerId = clash ? (clash._id as Types.ObjectId) : new Types.ObjectId();
 
   const restaurant = await RestaurantModel.create({
     _id: restaurantId,
     ownerId,
-    name: input.restaurantName.trim(),
+    name: input.restaurantName,
     slug,
-    email: cleanEmail,
-    phone: cleanPhone,
+    email: input.email?.toLowerCase(),
+    phone: input.phone,
     address: input.address,
     branding: {
       logoUrl: input.logoUrl ?? '',
@@ -122,15 +125,31 @@ export async function registerOwner(input: {
     },
   });
 
-  const user = await UserModel.create({
-    _id: ownerId,
-    restaurantId,
-    role: 'OWNER',
-    name: ownerName,
-    email: cleanEmail,
-    phone: cleanPhone,
-    passwordHash: await bcrypt.hash(input.password, BCRYPT_ROUNDS),
-  });
+  const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
+  let user: any;
+
+  if (clash) {
+    // If account already exists with that email/phone, lock in the new credentials and link to the new restaurant
+    clash.restaurantId = restaurantId;
+    clash.role = 'OWNER';
+    clash.name = input.name;
+    if (input.email) clash.email = input.email.toLowerCase();
+    if (input.phone) clash.phone = input.phone;
+    clash.passwordHash = passwordHash;
+    clash.status = 'ACTIVE';
+    await clash.save();
+    user = clash;
+  } else {
+    user = await UserModel.create({
+      _id: ownerId,
+      restaurantId,
+      role: 'OWNER',
+      name: input.name,
+      email: input.email?.toLowerCase(),
+      phone: input.phone,
+      passwordHash,
+    });
+  }
 
   // Create starter tables and starter categories for the new restaurant
   await CategoryModel.insertMany([
@@ -165,17 +184,11 @@ export async function registerOwner(input: {
 
 export async function login(identifier: string, password: string) {
   const key = identifier.trim().toLowerCase();
-  const digits = identifier.replace(/\D/g, '');
-
   const user = await UserModel.findOne({
-    $or: [
-      { email: key },
-      { phone: identifier.trim() },
-      ...(digits.length >= 8 ? [{ phoneDigits: digits }] : []),
-    ],
+    $or: [{ email: key }, { phone: identifier.trim() }],
   }).select('+passwordHash');
-  if (!user) throw ApiError.unauthorized('Those credentials do not match our records. Please verify your email or password.');
-  if (user.status !== 'ACTIVE') throw ApiError.forbidden('This account has been suspended. Please contact the administrator.');
+  if (!user) throw ApiError.unauthorized('Those credentials do not match our records');
+  if (user.status !== 'ACTIVE') throw ApiError.forbidden('This account has been suspended');
 
   const restaurant = await RestaurantModel.findById(user.restaurantId).lean();
   // A user row can be saved without the hash ever being loaded onto it, so the field is optional
@@ -190,6 +203,206 @@ export async function login(identifier: string, password: string) {
 
   const tokens = await issueTokens(user);
   return { user: publicUser(user.toObject()), restaurant, ...tokens };
+}
+
+export async function syncClerkSession(input: {
+  clerkUserId: string;
+  email?: string;
+  name?: string;
+  phone?: string;
+}) {
+  const { clerkUserId } = input;
+  const email = input.email?.trim().toLowerCase();
+  // An identity already linked to this Clerk instance takes precedence over legacy email records.
+  const linked = await UserModel.find({ clerkUserId });
+  if (linked.length > 1) throw ApiError.forbidden('This identity matches multiple staff accounts; contact the owner');
+  let user = linked[0];
+  if (!user && email) {
+    const candidates = await UserModel.find({ email });
+    const unlinked = candidates.filter((candidate) => !candidate.clerkUserId);
+    if (unlinked.length > 1) {
+      const invited = unlinked.filter((candidate) => candidate.invitationStatus === 'PENDING' && candidate.invitationId);
+      if (invited.length !== 1) throw ApiError.forbidden('This email matches multiple staff accounts; contact the owner');
+      user = invited[0];
+    } else {
+      user = unlinked[0];
+    }
+  }
+  if (!user) {
+    return {
+      isNewUser: true,
+      clerkUserId,
+      email: email ?? null,
+      name: input.name ?? null,
+    };
+  }
+
+  if (user.clerkUserId && user.clerkUserId !== clerkUserId) {
+    throw ApiError.forbidden('This staff account is linked to another identity');
+  }
+  // Only a verified Clerk email can link an existing staff account.
+  if (!user.clerkUserId) {
+    user.clerkUserId = clerkUserId;
+  }
+  user.invitationStatus = 'ACCEPTED';
+  if (input.name && (!user.name || user.name === 'Owner')) {
+    user.name = input.name;
+  }
+
+  if (user.status !== 'ACTIVE') {
+    throw ApiError.forbidden('This account is inactive or suspended');
+  }
+
+  // Verify associated restaurant
+  const restaurant = await RestaurantModel.findById(user.restaurantId).lean();
+  if (!restaurant) {
+    return {
+      isNewUser: true,
+      clerkUserId,
+      email: user.email ?? email ?? null,
+      name: user.name ?? input.name ?? null,
+    };
+  }
+
+  user.lastLoginAt = new Date();
+  await user.save();
+
+  const tokens = await issueTokens(user);
+  return {
+    isNewUser: false,
+    user: publicUser(user.toObject()),
+    restaurant,
+    ...tokens,
+  };
+}
+
+export async function registerRestaurant(input: {
+  restaurantName: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  cuisine?: string;
+  logoUrl?: string;
+  tagline?: string;
+  clerkUserId: string;
+  address?: {
+    line1?: string;
+    city?: string;
+    state?: string;
+    pincode?: string;
+  };
+}) {
+  const { clerkUserId } = input;
+  const email = input.email?.trim().toLowerCase();
+  const phone = input.phone?.trim();
+
+  // A new restaurant gets its own owner record; never reuse an older email-linked identity.
+  let user = await UserModel.findOne({ clerkUserId });
+
+  if (user && (user.status !== 'ACTIVE' || (user.clerkUserId && user.clerkUserId !== clerkUserId))) {
+    throw ApiError.forbidden('This account cannot be linked');
+  }
+
+  if (user && user.restaurantId) {
+    const existingRestaurant = await RestaurantModel.findById(user.restaurantId).lean();
+    if (existingRestaurant) {
+      if (!user.clerkUserId) {
+        user.clerkUserId = clerkUserId;
+        await user.save();
+      }
+      const tokens = await issueTokens(user);
+      return {
+        isNewUser: false,
+        user: publicUser(user.toObject()),
+        restaurant: existingRestaurant,
+        ...tokens,
+      };
+    }
+  }
+
+  let slug = slugify(input.restaurantName);
+  if (await RestaurantModel.exists({ slug })) slug = `${slug}-${randomToken(3).toLowerCase()}`;
+
+  const restaurantId = new Types.ObjectId();
+  const ownerId = user ? (user._id as Types.ObjectId) : new Types.ObjectId();
+
+  const restaurant = await RestaurantModel.create({
+    _id: restaurantId,
+    ownerId,
+    clerkOwnerId: clerkUserId,
+    name: input.restaurantName,
+    slug,
+    email: email || undefined,
+    phone: phone || undefined,
+    address: input.address,
+    branding: {
+      logoUrl: input.logoUrl ?? '',
+      coverUrl: '',
+      tagline: input.tagline ?? '',
+    },
+  });
+
+  if (user) {
+    user.restaurantId = restaurantId;
+    user.role = 'OWNER';
+    user.name = input.name || user.name || 'Owner';
+    if (email) user.email = email;
+    if (phone) user.phone = phone;
+    user.clerkUserId = clerkUserId;
+    user.status = 'ACTIVE';
+    user.lastLoginAt = new Date();
+    await user.save();
+  } else {
+    user = await UserModel.create({
+      _id: ownerId,
+      restaurantId,
+      clerkUserId,
+      role: 'OWNER',
+      name: input.name || 'Owner',
+      email: email || undefined,
+      phone: phone || undefined,
+      status: 'ACTIVE',
+      lastLoginAt: new Date(),
+    });
+  }
+
+  // Create starter tables and starter categories for the new restaurant
+  await CategoryModel.insertMany([
+    { restaurantId: restaurant._id, name: 'Starters', sortOrder: 1, isActive: true },
+    { restaurantId: restaurant._id, name: 'Main Course', sortOrder: 2, isActive: true },
+    { restaurantId: restaurant._id, name: 'Beverages', sortOrder: 3, isActive: true },
+    { restaurantId: restaurant._id, name: 'Desserts', sortOrder: 4, isActive: true },
+  ]);
+
+  const starterTables = [1, 2, 3, 4, 5].map((num) => ({
+    restaurantId: restaurant._id,
+    number: String(num),
+    capacity: 4,
+    section: 'Main',
+    qrToken: randomToken(16),
+  }));
+  await TableModel.insertMany(starterTables);
+
+  await recordAudit({
+    restaurantId: String(restaurant._id),
+    actorId: String(user._id),
+    actorName: user.name,
+    action: 'restaurant.created',
+    entityType: 'Restaurant',
+    entityId: String(restaurant._id),
+    metadata: { name: restaurant.name, cuisine: input.cuisine ?? '', clerkUserId },
+  });
+
+  const tokens = await issueTokens(user);
+  return { isNewUser: false, user: publicUser(user.toObject()), restaurant: restaurant.toObject(), ...tokens };
+}
+
+export async function checkUserExists(identifier: string): Promise<boolean> {
+  const key = identifier.trim().toLowerCase();
+  const exists = await UserModel.exists({
+    $or: [{ email: key }, { phone: identifier.trim() }],
+  });
+  return Boolean(exists);
 }
 
 export async function refreshSession(refreshToken: string) {
