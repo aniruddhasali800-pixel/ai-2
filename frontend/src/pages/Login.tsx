@@ -24,7 +24,6 @@ import { CLERK_PUBLISHABLE_KEY } from '../lib/clerk';
 export function homeFor(role: Role): string {
   switch (role) {
     case 'KITCHEN':
-    case 'COOK':
       return '/kds';
     case 'WAITER':
       return '/floor';
